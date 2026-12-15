@@ -74,6 +74,8 @@ def test_lifecycle_is_explicit_and_failed_or_missing_sources_do_not_resolve(monk
     first = collect_monitoring(config)
     mode[0] = "failure"
     failed = collect_monitoring(config)
+    assert failed["last_success_by_source"] == first["last_success_by_source"]
+    assert all(first["last_success_by_source"].values())
     assert failed["status"] == "UNKNOWN"
     assert all(i["availability"] == "UNAVAILABLE" and i["resolved"] is False for i in failed["incidents"])
     assert failed["incidents"][0]["observed_at"] == first["incidents"][0]["observed_at"]
@@ -248,3 +250,15 @@ def test_recurrence_requires_same_source_check_entity_and_prior_resolution(monke
         assert item["recurrence"]["auto_resolved"] is False
         assert item["recurrence"]["resolved_by_username"] == "admin"
         assert item["recurrence"]["evidence"]["sha256"]
+
+
+def test_last_success_timestamp_cannot_transfer_to_a_changed_endpoint(monkeypatch, tmp_path):
+    from dataclasses import replace
+    monkeypatch.setattr(NutanixReadOnlyAdapter, "_request", lambda *a, **k: response([]))
+    config = settings(tmp_path)
+    first = collect_monitoring(config)
+    assert first['last_success_by_source']['prism-central']
+    monkeypatch.setattr(NutanixReadOnlyAdapter, "_request", lambda *a, **k: HttpResponse(status_code=401, body=b'{}'))
+    changed = collect_monitoring(replace(config, pc_url='https://replacement.invalid:9440'))
+    assert changed['last_success_by_source']['prism-central'] is None
+    assert changed['last_success_by_source']['prism-element'] == first['last_success_by_source']['prism-element']

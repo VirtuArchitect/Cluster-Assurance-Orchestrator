@@ -199,6 +199,7 @@ def send_due(settings, sender=deliver, now=None):
             sender(settings,row['channel'],row['id'],json.loads(row['payload']))
             with connect(settings) as db:
                 db.execute("UPDATE deliveries SET status='DELIVERED',attempts=attempts+1,updated=?,last_error=NULL WHERE id=?",(now,row['id']))
+                put(db, 'last_delivery_accepted_at', now)
             return
         except Exception as error: failure = type(error).__name__  # never retain URL/credentials/error text
     attempts = row['attempts']+1

@@ -2,7 +2,7 @@ import { WorkerStatus } from "./workerStatus";
 import { PageGuidance } from "./pageGuidance";
 import { OperatorDashboard } from "./operatorDashboard";
 import { MonitoringPage, MonitoringSummary, type MonitoringReport } from "./monitoring";
-import { monitoringPosture, collectionEvidenceConfidence, connectionTestPosture, hasCollectionPermission, ageSeconds, groupAuthenticationFailures, groupedFindingObservations, runIsStale, collectionStatus, inventoryHealthStatus, domainStatus } from "./operational";
+import { actionTotals, collectionOutcome, connectionEvidence, monitoringPosture, collectionEvidenceConfidence, connectionTestPosture, hasCollectionPermission, ageSeconds, groupAuthenticationFailures, groupedFindingObservations, runIsStale, collectionStatus, inventoryHealthStatus, domainStatus } from "./operational";
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -49,6 +49,7 @@ export type HealthStatus = "CRITICAL" | "UNKNOWN" | "WARNING" | "OVERDUE" | "HEA
 type ThemeMode = "light" | "dark";
 type SettingsPageId = "storage" | "connections" | "readiness" | "rbac" | "ncc" | "audit" | "about";
 type PageId =
+  | "monitoring"
   | "dashboard"
   | "triage"
   | "estate"
@@ -99,6 +100,7 @@ export type Observation = {
 };
 
 export type InventoryRun = {
+  last_success_at?: string | null;
   estate_entries?: Cluster[];
   tls_mode?: string;
   run_id: string;
@@ -267,6 +269,7 @@ type ManagedUser = {
 };
 
 type ManagedSchedule = {
+  last_expected_occurrence?: string | null;
   id: string;
   name: string;
   enabled: boolean;
@@ -436,10 +439,11 @@ type OperationalDomain = {
 
 const pages: Array<{ id: PageId; label: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: "dashboard", label: "Dashboard", icon: Gauge },
-  { id: "triage", label: "Operator Triage", icon: CheckCircle2 },
-  { id: "estate", label: "Cluster Estate", icon: Database },
-  { id: "runs", label: "Health Runs", icon: Activity },
+  { id: "triage", label: "Action Queue", icon: CheckCircle2 },
+  { id: "estate", label: "Infrastructure", icon: Database },
+  { id: "runs", label: "Collection Runs", icon: Activity },
   { id: "incidents", label: "Prism Incidents", icon: AlertTriangle },
+  { id: "monitoring", label: "Monitoring Status", icon: Activity },
   { id: "findings", label: "Collection Diagnostics", icon: SearchCheck },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "evidence", label: "Evidence", icon: FileJson },
@@ -448,7 +452,7 @@ const pages: Array<{ id: PageId; label: string; icon: React.ComponentType<{ size
 
 const navGroups: Array<{ label: string; itemIds: PageId[] }> = [
   { label: "Overview", itemIds: ["dashboard", "triage"] },
-  { label: "Assure", itemIds: ["estate", "runs", "incidents", "findings", "schedules", "evidence"] },
+  { label: "Assure", itemIds: ["estate", "runs", "incidents", "monitoring", "findings", "schedules", "evidence"] },
   { label: "Admin", itemIds: ["settings"] }
 ];
 
@@ -887,6 +891,7 @@ function App() {
     return storedTheme === "dark" ? "dark" : "light";
   });
   const [monitoring, setMonitoring] = useState<MonitoringReport | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<SettingsPageId>("storage");
   const [incidentTarget, setIncidentTarget] = useState<{ id?: string; source?: string }>({});
   const [, setClock] = useState(0);
   useEffect(() => {
@@ -1160,11 +1165,11 @@ function App() {
         {STATIC_DEMO ? <Banner message="Public GitHub Pages demo: static read-only sample data. Docker or the appliance bundle is required for live Prism collection." /> : null}
         {error ? <Banner tone="unknown" message={error} /> : null}
         {loading ? <Banner message="Loading local assurance data..." /> : null}
-        <WorkerStatus token={authToken} demo={STATIC_DEMO} api={API_BASE} admin={currentUser?.role_name === "Admin"} />
+        <WorkerStatus token={authToken} demo={STATIC_DEMO} api={API_BASE} admin={currentUser?.role_name === "Admin"} report={monitoring} expanded={activePage === "monitoring"} onDetails={() => setActivePage("monitoring")} onConnections={() => { setSettingsTarget("connections"); setActivePage("settings"); }} />
         <PageGuidance page={activePage} inventoryAt={run?.generated_at} monitoringAt={monitoring?.generated_at} />
 
-        {activePage === "triage" ? <MonitoringSummary report={monitoring} onOpen={() => setActivePage("incidents")} /> : null}
-        {activePage === "incidents" ? (STATIC_DEMO ? <Banner message="Live Prism incident collection requires the appliance. No monitoring requests are sent from the static demo." /> : <MonitoringPage authToken={authToken} initial={monitoring} initialTarget={incidentTarget} onUpdate={setMonitoring} canCollect={hasCollectionPermission(currentUser)} />) : null}
+
+        {activePage === "incidents" ? (STATIC_DEMO ? <Banner message="Live Prism incident collection requires the appliance. No monitoring requests are sent from the static demo." /> : <MonitoringPage onConnections={() => { setSettingsTarget("connections"); setActivePage("settings"); }} authToken={authToken} initial={monitoring} initialTarget={incidentTarget} onUpdate={setMonitoring} canCollect={hasCollectionPermission(currentUser)} />) : null}
         {activePage === "dashboard" ? (
           <DashboardPage
             monitoring={monitoring}
@@ -1178,21 +1183,10 @@ function App() {
             readiness={readiness}
             support={liveSupport}
             history={liveHistory}
-            onNavigate={setActivePage}
+            onNavigate={(page) => { if(page === "settings") setSettingsTarget("connections"); setActivePage(page); }}
           />
         ) : null}
-        {activePage === "triage" ? (
-          <TriagePage
-            monitoring={monitoring}
-            run={run}
-            problemCollectors={problemCollectors}
-            schedule={schedule}
-            readiness={readiness}
-            support={liveSupport}
-            history={liveHistory}
-            onNavigate={setActivePage}
-          />
-        ) : null}
+        {activePage === "triage" ? <OperatorDashboard report={monitoring} run={run} authToken={authToken} canCollect={!STATIC_DEMO && hasCollectionPermission(currentUser)} onUpdate={setMonitoring} onOpen={(id, source) => { setIncidentTarget({id,source}); setActivePage("incidents"); }} onDiagnostics={() => setActivePage("findings")} onEstate={() => setActivePage("estate")} onInventory={() => setActivePage("runs")} onConnections={() => { setSettingsTarget("connections"); setActivePage("settings"); }} queueOnly /> : null}
         {activePage === "estate" ? <EstatePage run={run} /> : null}
         {activePage === "runs" ? <RunsPage run={run} history={liveHistory} authToken={authToken} onRunComplete={loadConsoleData} /> : null}
         {activePage === "findings" ? <FindingsPage run={run} /> : null}
@@ -1200,6 +1194,8 @@ function App() {
         {activePage === "evidence" ? <EvidencePage run={run} manifest={manifest} retention={retention} support={liveSupport} authToken={authToken} onRefresh={loadConsoleData} /> : null}
         {activePage === "settings" ? (
           <SettingsPage
+            initialPage={settingsTarget}
+            monitoring={monitoring}
             integrations={integrations}
             alerts={alerts}
             nccProfiles={nccProfiles}
@@ -1325,7 +1321,7 @@ function DashboardPage(props: {
   return <>
     <OperatorDashboard report={props.monitoring} run={props.run} authToken={props.authToken}
       canCollect={props.canCollect} onUpdate={props.onMonitoringUpdate} onOpen={props.onOpenIncident}
-      onDiagnostics={() => props.onNavigate("findings")} onEstate={() => props.onNavigate("estate")} onInventory={() => props.onNavigate("runs")} />
+      onConnections={() => props.onNavigate("settings")} onDiagnostics={() => props.onNavigate("findings")} onEstate={() => props.onNavigate("estate")} onInventory={() => props.onNavigate("runs")} />
     <details className="panel watch-admin"><summary>Administration &amp; readiness <span>Schedules, production gates and support diagnostics</span></summary>
       <div className="watch-evidence-bar">
         <div><h3>Schedule preview</h3><p>{nextRun ? formatDate(nextRun.occurrence_at) : "No scheduled occurrence"}</p><p>{nextRun?.reason ?? "No preview available"}</p><button className="secondary-button" onClick={() => props.onNavigate("schedules")}>Manage schedules</button></div>
@@ -1334,92 +1330,6 @@ function DashboardPage(props: {
       </div>
     </details>
   </>;
-}
-
-function TriagePage(props: {
-  monitoring: MonitoringReport | null;
-  run: InventoryRun | null;
-  problemCollectors: Collector[];
-  schedule: SchedulePreview | null;
-  readiness: SecurityReadinessReport | null;
-  support: SupportStatus | null;
-  history: HealthRunHistoryItem[];
-  onNavigate: (page: PageId) => void;
-}) {
-  const confidence = evidenceConfidence(props.support);
-  const lastRun = props.history[0] ?? null;
-  const previousRun = props.history[1] ?? null;
-  const openGates = props.readiness?.gates.filter((gate) => gate.status !== "PASS") ?? [];
-  const nextRun = props.schedule?.occurrences[0] ?? null;
-  const domains = operationalDomains(props.run, props.support);
-  const monitoringCurrent = monitoringPosture(props.monitoring).verified;
-  const activeIncidents = (props.monitoring?.incidents ?? []).filter((item) => item.availability === "CURRENT" && !item.resolved && ["CRITICAL", "WARNING"].includes(item.severity));
-  const criticalCount = activeIncidents.filter((item) => item.severity === "CRITICAL").length;
-  const primaryAction = !monitoringCurrent ? "Refresh Prism monitoring before treating saved alerts as current. Validate service impact independently." : activeIncidents.length ? `Investigate ${criticalCount} critical and ${activeIncidents.length - criticalCount} warning Prism alert observations; verify affected workload impact.` : props.problemCollectors.length ? "Fix the failing collector, then rerun health collection." : openGates.length ? "Review open readiness gates before production claims." : "Export evidence or keep monitoring scheduled health checks.";
-  return (
-    <>
-      <section className="triage-hero">
-        <div>
-          <p className="eyebrow">Operator Triage</p>
-          <h2>Health not evaluated</h2>
-          <p>{primaryAction}</p>
-        </div>
-        <div className="triage-actions">
-          <button className="primary-button" type="button" onClick={() => props.onNavigate("runs")}><Activity size={16} />Run / inspect</button>
-          <button className="secondary-button" type="button" onClick={() => props.onNavigate("settings")}><Network size={16} />Connections</button>
-          <button className="secondary-button" type="button" onClick={() => props.onNavigate("evidence")}><FileJson size={16} />Evidence</button>
-        </div>
-      </section>
-      <section className="triage-grid">
-        <TriageStep number="1" title="Is the estate healthy?" status={inventoryHealthStatus(props.run)} detail={`Health not evaluated. ${props.problemCollectors.length} collection incident(s).`} action="Open health runs" onAction={() => props.onNavigate("runs")} />
-        <TriageStep number="2" title="Is the data fresh?" status={lastRun?.age_seconds != null && lastRun.age_seconds < 24 * 60 * 60 ? "HEALTHY" : "WARNING"} detail={lastRun?.age_seconds != null ? `Latest run is ${formatAge(lastRun.age_seconds)} old.` : "No run history is available."} action="Review evidence" onAction={() => props.onNavigate("evidence")} />
-        <TriageStep number="3" title="Which collector failed?" status={!props.run?.collectors.length ? "UNKNOWN" : props.problemCollectors.length ? "WARNING" : runIsStale(props.run) ? "OVERDUE" : "HEALTHY"} detail={props.problemCollectors[0]?.summary ?? (props.run?.collectors.length ? "No failures in the saved inventory run. Check its age; this is not a live health verdict." : "No inventory collection evidence is available.")} action="Open details" onAction={() => props.onNavigate("runs")} />
-        <TriageStep number="4" title="What changed in collection counts?" status={runChangeStatus(lastRun, previousRun)} detail={runChangeSummary(props.history)} action="View timeline" onAction={() => props.onNavigate("runs")} />
-        <TriageStep number="5" title="What should I do next?" status={!monitoringCurrent ? "UNKNOWN" : criticalCount ? "CRITICAL" : activeIncidents.length || props.problemCollectors.length || openGates.length ? "WARNING" : "UNKNOWN"} detail={primaryAction} action={activeIncidents.length ? "Open Prism incidents" : props.problemCollectors.length ? "Fix connection" : "Review gates"} onAction={() => props.onNavigate(activeIncidents.length ? "incidents" : "settings")} />
-        <TriageStep number="6" title="Where is the evidence?" status={confidence.status} detail={`${confidence.label}: ${confidence.detail}`} action="Open evidence" onAction={() => props.onNavigate("evidence")} />
-      </section>
-      <DomainHealthGrid
-        title="Domain Coverage"
-        description="This separates real collected evidence from the next monitoring areas operations will expect."
-        domains={domains}
-        onNavigate={props.onNavigate}
-      />
-      <section className="panel two-column">
-        <div>
-          <PanelHeading title="Immediate Attention" description="Saved alert priorities and collection gaps. Confirm evidence freshness before acting." />
-          <div className="attention-list">
-            {activeIncidents.slice(0, 3).map((item) => <article className="attention-item" key={item.id}><StatusBadge status={item.severity === "CRITICAL" ? "CRITICAL" : "WARNING"} /><div><strong>{item.title}</strong><p>{item.source} · {monitoringCurrent ? "Current source evidence" : "Saved / unconfirmed"} · {item.triage.category}</p><button className="table-action" onClick={() => props.onNavigate("incidents")}>Open incident queue and recommended triage</button></div></article>)}
-            {props.problemCollectors.map((collector) => (
-              <article className="attention-item" key={`${collector.source}-${collector.endpoint_alias}-${collector.domain ?? "inventory"}-${collector.path}`}>
-                <StatusBadge status={collector.status} />
-                <div><strong>{collectorTitle(collector)}</strong><p>{collector.summary}</p><small>{collector.method} {collector.path} · HTTP {collector.status_code ?? "-"}</small></div>
-              </article>
-            ))}
-            {!props.problemCollectors.length && !activeIncidents.length && openGates.slice(0, 3).map((gate) => (
-              <article className="attention-item" key={gate.gate_id}>
-                <StatusBadge status={gateTone(gate.status)} />
-                <div><strong>{gate.name}</strong><p>{gate.summary}</p><small>{gate.evidence.join(", ")}</small></div>
-              </article>
-            ))}
-            {!props.problemCollectors.length && !activeIncidents.length && !openGates.length ? <div className="empty-state">No priorities in the available evidence. Confirm current monitoring and service impact before closing triage.</div> : null}
-          </div>
-        </div>
-        <div>
-          <PanelHeading title="Run Timeline" description="Recent run outcomes and schedule context." />
-          <div className="timeline">
-            {props.history.slice(0, 5).map((item) => (
-              <div className="timeline-item" key={`${item.run_id}-${item.generated_at}`}>
-                <Clock3 size={16} />
-                <div><strong>{item.status === "HEALTHY" ? "COLLECTED" : item.status}</strong><p>{item.generated_at ? formatDate(item.generated_at) : "Unknown time"} · {item.cluster_count} source observation(s), {item.collector_failure_count} issue(s)</p></div>
-              </div>
-            ))}
-            {!props.history.length ? <div className="empty-state">No run timeline is available.</div> : null}
-          </div>
-          <Banner message={nextRun ? `Next scheduled work: ${formatDate(nextRun.occurrence_at)} (${nextRun.status}).` : "No scheduled work preview is available."} />
-        </div>
-      </section>
-    </>
-  );
 }
 
 function EstatePage(props: { run: InventoryRun | null }) {
@@ -1439,7 +1349,7 @@ function EstatePage(props: { run: InventoryRun | null }) {
         <Metric icon={<Clock3 size={22} />} label="Newest Evidence" value={newestAge != null ? formatAge(newestAge) : "No evidence"} tone={newestAge == null ? "unknown" : ""} />
       </section>
       <section className="panel">
-        <PanelHeading title="Cluster Estate Map" description="Failed inventory sources retain their last successful snapshot. Unavailable entries are historical, not current health evidence." />
+        <PanelHeading title="Infrastructure inventory" description="Failed inventory sources retain their last successful snapshot. Unavailable entries are historical, not current health evidence." />
         <div className="cluster-card-grid">
           {clusters.map((cluster) => (
             <article className="cluster-card" key={`${cluster.source}-${cluster.external_id}`}>
@@ -1461,7 +1371,7 @@ function EstatePage(props: { run: InventoryRun | null }) {
         </div>
       </section>
       <section className="panel">
-        <PanelHeading title="Cluster Evidence Detail" description="Normalized from raw Prism payloads and linked back to artifact hashes." />
+        <PanelHeading title="Source inventory evidence" description="Normalized from raw Prism payloads and linked back to artifact hashes." />
         <DataTable
           columns={["Entity", "Source", "Version", "Lifecycle / availability", "Collected"]}
           rows={clusters.map((cluster) => [
@@ -1522,14 +1432,14 @@ function RunsPage(props: { run: InventoryRun | null; history: HealthRunHistoryIt
       <section className="panel">
         <PanelHeading title="Run Details" description="Latest local inventory evidence with collector timing, endpoint and remediation context." />
         <div className="run-visual-grid">
-          <RunVisualCard label="Collection outcome" value={collectionStatus(props.run) === "HEALTHY" ? "COLLECTED" : collectionStatus(props.run)} status={collectionStatus(props.run)} detail={props.run ? `${formatDate(props.run.generated_at)} · health not evaluated` : "No run available"} />
+          <RunVisualCard label="Collection outcome" value={collectionOutcome(props.run?.collectors ?? []).label} status={collectionStatus(props.run)} detail={props.run ? `${formatDate(props.run.generated_at)} · health not evaluated` : "No run available"} />
           <RunVisualCard label="Collector Coverage" value={`${healthyCollectors}/${collectorCount}`} status={collectorCount && healthyCollectors === collectorCount ? "HEALTHY" : "WARNING"} detail={`${collectorCount - healthyCollectors} collection issue(s); saved run, not current health`} />
           <RunVisualCard label="Saved inventory observations" value={`${props.run?.clusters.length ?? 0}`} status="UNKNOWN" detail="Inventory evidence only; health not evaluated" />
-          <RunVisualCard label="Last Run Age" value={latestHistory?.age_seconds != null ? formatAge(latestHistory.age_seconds) : "-"} status={latestHistory?.age_seconds != null && latestHistory.age_seconds < 24 * 60 * 60 ? "HEALTHY" : "WARNING"} detail={latestHistory?.run_type ?? "No history"} />
+          <RunVisualCard label="Last attempt" value={latestHistory?.age_seconds != null ? formatAge(latestHistory.age_seconds) : "-"} status={collectionStatus(props.run)} detail={latestHistory?.run_type ?? "No history"} />
         </div>
         <dl className="details-grid">
           <div><dt>Run ID</dt><dd>{props.run?.run_id ?? "-"}</dd></div>
-          <div><dt>Generated</dt><dd>{props.run ? formatDate(props.run.generated_at) : "-"}</dd></div>
+          <div><dt>Last attempt</dt><dd>{props.run ? formatDate(props.run.generated_at) : "-"}</dd></div><div><dt>Last complete successful collection</dt><dd>{props.run?.last_success_at ? formatDate(props.run.last_success_at) : "Not recorded - do not substitute the last attempt"}</dd></div>
           <div><dt>Maturity</dt><dd>{props.run?.maturity ?? "-"}</dd></div>
           <div><dt>Read only</dt><dd>{props.run?.read_only ? "Yes" : "No"}</dd></div>
           <div><dt>Run TLS verification</dt><dd>{props.run?.tls_mode ?? "Not recorded (legacy evidence)"}</dd></div>
@@ -1544,7 +1454,7 @@ function RunsPage(props: { run: InventoryRun | null; history: HealthRunHistoryIt
           {visibleCollectors.map((collector) => (
             <article className={`collector-tile ${collector.status.toLowerCase()}`} key={`${collector.source}-${collector.endpoint_alias}-${collector.domain ?? "inventory"}-${collector.path}`}>
               <div><strong>{collector.endpoint_alias}</strong><small>{collector.method} {collector.path}</small></div>
-              <span className={`status ${collector.status.toLowerCase()}`}>{collector.status === "HEALTHY" ? "COLLECTED" : collector.status}</span>
+              <span className={`status ${collector.status.toLowerCase()}`}>{collector.status === "HEALTHY" ? "COLLECTED" : "FAILED / unconfirmed"}</span>
               <div className="mini-meter"><span style={{ width: `${collector.status === "HEALTHY" ? 100 : 35}%` }} /></div>
               <p>{collector.summary}</p>
             </article>
@@ -1554,7 +1464,7 @@ function RunsPage(props: { run: InventoryRun | null; history: HealthRunHistoryIt
         <details><summary>Individual collector diagnostics</summary><CollectorTable collectors={props.run?.collectors ?? []} /></details>
       </section>
       <section className="panel">
-        <PanelHeading title="Run History" description="Recent health evidence with age, collector failures and local evidence paths." />
+        <PanelHeading title="Run History" description="Read-only collection attempts with age, failed probes and supporting artifacts." />
         <div className="run-timeline-grid">
           {props.history.slice(0, 4).map((item) => (
             <article className={`history-card ${item.status.toLowerCase()}`} key={`${item.run_id}-${item.generated_at}`}>
@@ -1582,26 +1492,24 @@ function RunsPage(props: { run: InventoryRun | null; history: HealthRunHistoryIt
 }
 
 function FindingsPage(props: { run: InventoryRun | null }) {
-  const [filter, setFilter] = useState<"all" | HealthStatus>("all");
+  const [filter, setFilter] = useState<"all" | "failed" | "collected">("all");
   const observations = groupedFindingObservations(props.run);
-  const visibleObservations = filter === "all" ? observations : observations.filter((observation) => observation.status === filter);
-  const severities: HealthStatus[] = ["CRITICAL", "WARNING", "UNKNOWN", "HEALTHY"];
+  const visibleObservations = filter === "all" ? observations : observations.filter(o => filter === "collected" ? o.status === "HEALTHY" : o.status !== "HEALTHY");
+  const outcome = collectionOutcome(props.run?.collectors ?? []);
+  const accessIncidents = observations.filter(o => ["AUTHENTICATION", "AUTHORIZATION"].includes(o.check_id)).length;
+  const filters = ["failed", "collected"] as const;
   return (
     <section className="panel">
       <PanelHeading title="Collection Diagnostics" description="Collection observations; successful requests do not establish infrastructure health. Authentication failures are grouped by endpoint below; individual checks remain available." />
       <div className="run-visual-grid">
-        <RunVisualCard label="Collection issues" value={observations.filter((item) => item.status === "CRITICAL").length.toString()} status="UNKNOWN" detail="Critical collection observations; not infrastructure incidents" />
-        <RunVisualCard label="Warnings" value={observations.filter((item) => item.status === "WARNING").length.toString()} status="UNKNOWN" detail="Warnings in the saved inventory run" />
-        <RunVisualCard label="Unconfirmed checks" value={observations.filter((item) => item.status === "UNKNOWN").length.toString()} status="UNKNOWN" detail="Checks without a confirmed collection outcome" />
-        <RunVisualCard label="Collected checks" value={observations.filter((item) => item.status === "HEALTHY").length.toString()} status="UNKNOWN" detail="Saved successful responses; check evidence age before use" />
+        <RunVisualCard label="Access incidents" value={String(accessIncidents)} status={accessIncidents ? "WARNING" : "UNKNOWN"} detail="Grouped by endpoint and authentication / authorization failure" />
+        <RunVisualCard label="Failed probes" value={String(outcome.failed)} status={outcome.failed ? "WARNING" : "UNKNOWN"} detail={`${outcome.total} total probes; failures do not imply cluster faults`} />
+        <RunVisualCard label="Successful probes" value={String(outcome.succeeded)} status={outcome.fresh && !runIsStale(props.run) ? "HEALTHY" : "UNKNOWN"} detail="Successful responses only; not infrastructure health" />
+        <RunVisualCard label="Collection outcome" value={outcome.label} status={outcome.failed ? "WARNING" : "UNKNOWN"} detail="Recent failed attempts do not refresh last successful evidence" />
       </div>
       <div className="toolbar">
         <button className={filter === "all" ? "primary-button" : "secondary-button"} type="button" onClick={() => setFilter("all")}>All</button>
-        {severities.map((severity) => (
-          <button className={filter === severity ? "primary-button" : "secondary-button"} type="button" onClick={() => setFilter(severity)} key={severity}>
-            {severity === "HEALTHY" ? "COLLECTED" : severity} ({observations.filter((observation) => observation.status === severity).length})
-          </button>
-        ))}
+        {filters.map(value => <button key={value} className={filter === value ? "primary-button" : "secondary-button"} onClick={() => setFilter(value)}>{value === "failed" ? "Failed / unconfirmed" : "Collected"} ({observations.filter(o => value === "collected" ? o.status === "HEALTHY" : o.status !== "HEALTHY").length})</button>)}
       </div>
       <p className="diagnostics-result-count" role="status">Showing {visibleObservations.length} of {observations.length} saved collection observations. Counts reflect grouped diagnostics, not unique cluster faults.</p>
       <div className="monitoring-table-wrap">
@@ -1610,11 +1518,11 @@ function FindingsPage(props: { run: InventoryRun | null }) {
           <tbody>
             {visibleObservations.map((observation, index) => <tr key={`${observation.source}-${observation.check_id}-${index}`}>
               <td><code>{observation.check_id}</code></td>
-              <td><span className={`status ${observation.status.toLowerCase()}`}>{observation.status === "HEALTHY" ? "COLLECTED" : observation.status}</span></td>
+              <td><span className={`status ${observation.status === "HEALTHY" ? "healthy" : "warning"}`}>{["AUTHENTICATION", "AUTHORIZATION"].includes(observation.check_id) ? "FAILED — access rejected" : observation.status === "HEALTHY" ? "COLLECTED" : "FAILED / unconfirmed"}</span></td>
               <td>{labelize(observation.source)}</td>
               <td>{observation.summary}</td>
             </tr>)}
-            {!visibleObservations.length && <tr><td colSpan={4}>{observations.length ? "No observations match this filter. Select All to review the saved run." : "No collection observations are available. Collect inventory from Health Runs."}</td></tr>}
+            {!visibleObservations.length && <tr><td colSpan={4}>{observations.length ? "No observations match this filter. Select All to review the saved run." : "No collection observations are available. Collect inventory from Collection Runs."}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -1733,13 +1641,13 @@ function SchedulesPage(props: { schedule: SchedulePreview | null; authToken: str
   return (
     <>
       <section className="panel">
-        <PanelHeading title="Scheduled Health Checks" description="Create, modify or delete recurring read-only health checks." />
+        <PanelHeading title="Scheduled inventory collection" description="Inventory job definitions and recorded executions. Continuous alert/event polling is shown under Monitoring Status; a ready preview does not prove execution." />
         {scheduleMessage ? <Banner message={scheduleMessage} /> : null}
         <div className="schedule-ops-grid">
-          <RunVisualCard label="Configured" value={schedules.length.toString()} status={schedules.length ? "HEALTHY" : "UNKNOWN"} detail={`${enabledSchedules} enabled`} />
-          <RunVisualCard label="Next due (preview)" value={nextOccurrence ? formatDate(nextOccurrence.occurrence_at) : "None"} status={nextOccurrence?.status === "ready" ? "HEALTHY" : "WARNING"} detail={`${nextOccurrence?.reason ?? "No preview"} · not execution evidence`} />
-          <RunVisualCard label="Blocked Targets" value={blockedTargets.toString()} status={!nextOccurrence ? "UNKNOWN" : blockedTargets ? "WARNING" : "HEALTHY"} detail="Lock / idempotency guard" />
-          <RunVisualCard label="Last Scheduled Run" value={lastScheduledRun?.status === "HEALTHY" ? "COLLECTED" : lastScheduledRun?.status ?? "-"} status={scheduleRunStatus(lastScheduledRun?.status)} detail={lastScheduledRun?.started_at ? formatDate(lastScheduledRun.started_at) : "No scheduled history"} />
+          <RunVisualCard label="Configured" value={schedules.length.toString()} status="UNKNOWN" detail={`${enabledSchedules} enabled`} />
+          <RunVisualCard label="Next due (preview)" value={nextOccurrence ? formatDate(nextOccurrence.occurrence_at) : "None"} status={nextOccurrence?.status === "ready" ? "UNKNOWN" : "WARNING"} detail={`${nextOccurrence?.reason ?? "No preview"} · not execution evidence`} />
+          <RunVisualCard label="Blocked Targets" value={blockedTargets.toString()} status={blockedTargets ? "WARNING" : "UNKNOWN"} detail="Target mapping preview only; not live access or executor health" />
+          <RunVisualCard label="Historical execution" value={!lastScheduledRun ? "Not recorded" : (ageSeconds(lastScheduledRun.started_at) ?? Infinity) > 86400 ? "Old execution - see due status" : lastScheduledRun.status === "HEALTHY" ? "COLLECTED" : lastScheduledRun.status} status="UNKNOWN" detail={lastScheduledRun?.started_at ? formatDate(lastScheduledRun.started_at) : "No scheduled history"} />
         </div>
         <div className="toolbar">
           <button className="secondary-button" type="button" onClick={runDueSchedules} disabled={runnerBusy}>
@@ -1747,6 +1655,8 @@ function SchedulesPage(props: { schedule: SchedulePreview | null; authToken: str
             {runnerBusy ? "Checking..." : "Run due schedules"}
           </button>
         </div>
+        <p>Scheduled executor: not independently monitored here. Continuous monitoring worker health is shown under Monitoring Status.</p>
+        <DataTable columns={["Schedule / timezone", "Last expected occurrence", "Recorded completion", "Execution status"]} rows={schedules.map(s => {const due=s.last_expected_occurrence;const matching=runHistory.filter(r=>r.schedule_id===s.id&&due&&Date.parse(r.occurrence_at)>=Date.parse(due));const completed=matching.find(r=>!!r.completed_at&&["HEALTHY","COMPLETED"].includes(r.status));return [`${s.name} / ${s.definition.timezone}`,due?formatDate(due):"Disabled, on demand, or not reported",completed?.completed_at?formatDate(completed.completed_at):"No completion recorded for this occurrence",!due?"Not evaluated":completed?"Completed - inventory only":matching.length?`Recorded: ${matching[0].status}`:"Overdue / execution unverified"];})} emptyText="No schedules configured" />
         <div className="form-grid schedule-form">
           <label><span>ID</span><input value={draft.scheduleId} onChange={(event) => setDraft((current) => ({ ...current, scheduleId: event.target.value }))} placeholder="daily-lab" /></label>
           <label><span>Name</span><input value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Daily Lab Health" /></label>
@@ -1803,7 +1713,7 @@ function SchedulesPage(props: { schedule: SchedulePreview | null; authToken: str
           columns={["Schedule", "Status", "Started", "Run ID", "Message"]}
           rows={runHistory.map((history) => [
             history.schedule_id,
-            <span className={`status ${scheduleRunTone(history.status)}`}>{history.status}</span>,
+            <span className={`status ${scheduleRunTone(history.status)}`}>{history.status === "HEALTHY" ? "COLLECTED (historical)" : history.status}</span>,
             formatDate(history.started_at),
             history.run_id ? <span className="mono">{truncate(history.run_id)}</span> : "-",
             history.message
@@ -1842,9 +1752,9 @@ function EvidencePage(props: { run: InventoryRun | null; manifest: EvidenceManif
       <section className="panel">
         <PanelHeading title="Evidence Confidence" description="Age, completeness and recorded TLS for saved inventory. These checks do not establish production approval." />
         <div className="evidence-flow">
-          <EvidenceStep icon={<Activity size={18} />} label="Collected" status={props.support?.latest_run.available ? "HEALTHY" : "UNKNOWN"} detail={props.support?.latest_run.run_type ?? "No run"} />
-          <EvidenceStep icon={<FileJson size={18} />} label="Hash recorded" status={props.manifest?.manifest_sha256 ? "HEALTHY" : "UNKNOWN"} detail={props.manifest ? truncate(props.manifest.manifest_sha256) : "No manifest"} />
-          <EvidenceStep icon={<History size={18} />} label="Retained" status={props.retention?.inventory_runs ? "HEALTHY" : "UNKNOWN"} detail={props.retention ? `${props.retention.inventory_runs} run(s)` : "Policy not loaded"} />
+          <EvidenceStep icon={<Activity size={18} />} label="Collection completeness" status={confidence.status} detail={`${collectionOutcome(props.run?.collectors ?? []).succeeded}/${props.run?.collectors.length ?? 0} probes succeeded`} />
+          <EvidenceStep icon={<FileJson size={18} />} label="Hash recorded" status="UNKNOWN" detail={props.manifest ? truncate(props.manifest.manifest_sha256) : "No manifest"} />
+          <EvidenceStep icon={<History size={18} />} label="Retained" status="UNKNOWN" detail={props.retention ? `${props.retention.inventory_runs} run(s)` : "Policy not loaded"} />
           <EvidenceStep icon={<ShieldCheck size={18} />} label="Collection trust" status={confidence.status} detail={confidence.label} />
         </div>
         <dl className="details-grid">
@@ -1907,6 +1817,8 @@ function EvidencePage(props: { run: InventoryRun | null; manifest: EvidenceManif
 }
 
 function SettingsPage(props: {
+  initialPage?: SettingsPageId;
+  monitoring: MonitoringReport | null;
   integrations: IntegrationReport | null;
   alerts: AlertStatus | null;
   nccProfiles: NccProfilesResponse | null;
@@ -1918,7 +1830,7 @@ function SettingsPage(props: {
   currentUser: AuthUser | null;
   onAuthExpired: () => void;
 }) {
-  const [activeSettingsPage, setActiveSettingsPage] = useState<SettingsPageId>("storage");
+  const [activeSettingsPage, setActiveSettingsPage] = useState<SettingsPageId>(props.initialPage ?? "storage");
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [connections, setConnections] = useState<ManagedConnection[]>([]);
   const [connectionDraft, setConnectionDraft] = useState({
@@ -2264,7 +2176,7 @@ function SettingsPage(props: {
         })}
       </div>
       <div className="settings-overview-grid">
-        <RunVisualCard label="Connection tests" value={connections.length.toString()} status={connectionTestPosture(connections.map(connection => connection.status))} detail={`${connections.filter((connection) => connection.status === "READY").length}/${connections.length} latest tests passed; not continuous monitoring`} />
+        <RunVisualCard label="Connection tests" value={connections.length.toString()} status={connections.some(c => connectionEvidence(c, props.monitoring).label === "Collection failed") ? "WARNING" : "UNKNOWN"} detail="Historical tests only. Latest source collection determines access status below." />
         <RunVisualCard label="Accounts configured" value={`${users.length} user(s)`} status="UNKNOWN" detail={`${roles.length} role(s); configuration is not effective-access validation`} />
         <RunVisualCard label="NCC Gate" value={`${selectedNccCheckIds.length}`} status={props.nccPlan?.ncc_enabled ? "HEALTHY" : "UNKNOWN"} detail={props.nccPlan?.reason ?? "Execution gated"} />
         <RunVisualCard label="Loaded audit events" value={auditEvents.length.toString()} status="UNKNOWN" detail="Loaded records only; not audit completeness or control validation" />
@@ -2282,6 +2194,7 @@ function SettingsPage(props: {
       ) : null}
       {activeSettingsPage === "connections" ? (
         <ConnectionsPage
+          monitoring={props.monitoring}
           report={props.integrations}
           alerts={props.alerts}
           connections={connections}
@@ -2611,6 +2524,7 @@ function NccSettingsPage(props: {
 }
 
 function ConnectionsPage(props: {
+  monitoring: MonitoringReport | null;
   report: IntegrationReport | null;
   alerts: AlertStatus | null;
   connections: ManagedConnection[];
@@ -2622,8 +2536,8 @@ function ConnectionsPage(props: {
   onTest: (connectionId: string) => void | Promise<void>;
 }) {
   const [passwordDrafts, setPasswordDrafts] = useState<Record<string, string>>({});
-  const readyConnections = props.connections.filter((connection) => connection.status === "READY").length;
-  const authFailed = props.connections.filter((connection) => connection.status === "AUTH_FAILED").length;
+  const readyConnections = props.connections.filter(c => connectionEvidence(c, props.monitoring).label === "Collecting").length;
+  const authFailed = props.connections.filter(c => connectionEvidence(c, props.monitoring).label === "Collection failed" || c.status === "AUTH_FAILED").length;
   const tlsFailed = props.connections.filter((connection) => connection.status === "TLS_FAILED").length;
   const unreachable = props.connections.filter((connection) => connection.status === "UNREACHABLE").length;
   return (
@@ -2631,10 +2545,10 @@ function ConnectionsPage(props: {
       <section className="panel">
         <PanelHeading title="Connections" description="Add Prism Central or Prism Element endpoints with redacted credential storage." />
         <div className="visual-summary-grid compact-visual">
-          <RunVisualCard label="Configured" value={props.connections.length.toString()} status={props.connections.length ? "HEALTHY" : "UNKNOWN"} detail="Prism endpoints" />
-          <RunVisualCard label="Ready" value={readyConnections.toString()} status={readyConnections ? "HEALTHY" : "UNKNOWN"} detail="Read-only probe passed" />
-          <RunVisualCard label="Credential / TLS" value={`${authFailed + tlsFailed}`} status={authFailed + tlsFailed ? "WARNING" : "HEALTHY"} detail={`${authFailed} auth, ${tlsFailed} TLS`} />
-          <RunVisualCard label="Unreachable" value={unreachable.toString()} status={unreachable ? "WARNING" : "HEALTHY"} detail="Network or endpoint issue" />
+          <RunVisualCard label="Configured" value={props.connections.length.toString()} status="UNKNOWN" detail="Prism endpoints" />
+          <RunVisualCard label="Collecting now" value={readyConnections.toString()} status={readyConnections === props.connections.length && readyConnections > 0 ? "HEALTHY" : "WARNING"} detail="Fresh complete alert/event feeds" />
+          <RunVisualCard label="Access / TLS problems" value={`${authFailed + tlsFailed}`} status={authFailed + tlsFailed ? "WARNING" : "UNKNOWN"} detail={`${authFailed} auth, ${tlsFailed} TLS`} />
+          <RunVisualCard label="Manual network tests" value={unreachable.toString()} status={unreachable ? "WARNING" : "UNKNOWN"} detail="Network or endpoint issue" />
         </div>
         <div className="form-grid connection-form">
           <label>
@@ -2679,7 +2593,7 @@ function ConnectionsPage(props: {
             connection.type,
             <span className="stacked"><strong>{connection.url}</strong><small>{connection.username || "No username"} · {connection.tlsMode} · checked {connection.lastCheckedAt ? formatDate(connection.lastCheckedAt) : "never"}</small></span>,
             connection.secretSet ? "Stored redacted" : "Missing",
-            <span className={`status ${connection.status === "READY" ? "healthy" : "unknown"}`}>{connection.status}</span>,
+            <span className="stacked"><span className={`status ${connectionEvidence(connection, props.monitoring).tone}`}>{connectionEvidence(connection, props.monitoring).label}</span><small>{connectionEvidence(connection, props.monitoring).detail}</small></span>,
             <span className="row-actions">
               <input
                 className="inline-secret"
@@ -3115,7 +3029,7 @@ function EvidenceStep(props: { icon: React.ReactNode; label: string; status: Hea
         <strong>{props.label}</strong>
         <p>{props.detail}</p>
       </div>
-      <StatusBadge status={props.status} />
+      <span className="metadata-label">{props.label === "Collection trust" ? props.detail : "Recorded metadata"}</span>
     </article>
   );
 }
@@ -3126,7 +3040,7 @@ function CollectorTable(props: { collectors: Collector[] }) {
       columns={["Collector", "Collection status", "HTTP", "Summary"]}
       rows={props.collectors.map((collector) => [
         `${collector.endpoint_alias} - ${collector.method} ${collector.path}`,
-        <span className={`status ${collector.status.toLowerCase()}`}>{collector.status === "HEALTHY" ? "COLLECTED" : collector.status}</span>,
+        <span className={`status ${collector.status.toLowerCase()}`}>{collector.status === "HEALTHY" ? "COLLECTED" : "FAILED / unconfirmed"}</span>,
         collector.status_code?.toString() ?? "-",
         collector.summary
       ])}
@@ -3498,10 +3412,10 @@ function operationalDomains(run: InventoryRun | null, support: SupportStatus | n
       action: "Review runs",
       actionPage: "runs"
     },
-    domainCollectorCard(run, "storage", "Storage Health", "Track storage pools, containers, disk capacity, resiliency and critical storage alerts.", "Review findings", "findings"),
-    domainCollectorCard(run, "hardware", "Hardware Health", "Track nodes, disks, CVMs, power, fans and host hardware fault posture where Prism exposes it.", "Review estate", "estate"),
-    domainCollectorCard(run, "network", "Network Health", "Track host NIC/link state, CVM connectivity, cluster services and Prism-reported network alerts.", "Check connections", "settings"),
-    domainCollectorCard(run, "capacity", "Resource Capacity", "Track CPU, memory and storage headroom with trend history before alerting or forecasting.", "Review schedules", "schedules")
+    domainCollectorCard(run, "storage", "Storage collection", "Track storage pools, containers, disk capacity, resiliency and critical storage alerts.", "Review findings", "findings"),
+    domainCollectorCard(run, "hardware", "Hardware collection", "Track nodes, disks, CVMs, power, fans and host hardware fault posture where Prism exposes it.", "Review estate", "estate"),
+    domainCollectorCard(run, "network", "Network collection", "Track host NIC/link state, CVM connectivity, cluster services and Prism-reported network alerts.", "Check connections", "settings"),
+    domainCollectorCard(run, "capacity", "Resource Capacity", "Track CPU, memory and storage headroom with trend history before alerting or forecasting.", "Review capacity collection", "runs")
   ];
 }
 

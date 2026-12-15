@@ -18,12 +18,15 @@ def run_inventory(settings: Settings) -> InventoryRunReport:
 
 
 def write_inventory_evidence(report: InventoryRunReport, evidence_dir: str | Path) -> Path:
+    previous = read_latest_inventory_evidence(evidence_dir) or {}
+    payload = report.api_dict()
+    success = payload.get("generated_at") if payload.get("collectors") and all(c["status"] == "HEALTHY" for c in payload["collectors"]) else previous.get("last_success_at")
     target_dir = Path(evidence_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     target = target_dir / f"inventory-run-{timestamp}.json"
     target.write_text(
-        json.dumps({**report.api_dict(), "build": build_identity()}, indent=2, sort_keys=True),
+        json.dumps({**payload, "build": build_identity(), "last_success_at": success}, indent=2, sort_keys=True),
         encoding="utf-8",
     )
     return target

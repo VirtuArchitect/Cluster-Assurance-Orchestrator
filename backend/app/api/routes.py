@@ -472,7 +472,8 @@ def schedules_list(
     store: Annotated[AdminStore, Depends(admin_store)],
     _: Annotated[Principal, Depends(current_principal)],
 ) -> list[dict[str, Any]]:
-    return store.list_schedules()
+    from app.services.scheduling import last_expected_occurrence
+    return [{**item, "last_expected_occurrence": last_expected_occurrence(ScheduleDefinition.model_validate(item["definition"]))} for item in store.list_schedules()]
 
 
 @router.post("/schedules")
@@ -798,7 +799,8 @@ def retry_monitoring_delivery(delivery_id: str, request: Request, actor: Annotat
 @router.get("/monitoring/latest")
 def monitoring_latest(request: Request, actor: Annotated[Principal, Depends(current_principal)]) -> dict:
     require_permission(actor, "view_evidence")
-    return latest_monitoring(request.app.state.settings.evidence_dir)
+    from app.services.incident_workflow import with_workflow_summaries
+    return with_workflow_summaries(request.app.state.settings, latest_monitoring(request.app.state.settings.evidence_dir))
 
 
 @router.get("/monitoring/incidents/{incident_id}")
@@ -820,4 +822,49 @@ def monitoring_collect(actor: Annotated[Principal, Depends(current_principal)], 
         raise HTTPException(status_code=409, detail=str(error)) from error
     store.audit("monitoring.collected", actor.user_id, "monitoring_run", result["run_id"],
                 {"status": result["status"], "collectors": len(result["collectors"])})
-    return result
+    from app.services.incident_workflow import with_workflow_summaries
+    return with_workflow_summaries(store.inventory_settings_from_connections(), result)
+
+
+class IncidentWorkflowRequest(BaseModel):
+    revision: int = Field(ge=0)
+    owner: str = Field(default="", max_length=120)
+    status: str = Field(default="NEW", pattern="^(NEW|INVESTIGATING|WAITING_CHANGE|WAITING_SUPPORT|VALIDATING|RECOVERY_VERIFIED)$")
+    notes: str = Field(default="", max_length=4000)
+    case_reference: str = Field(default="", max_length=500)
+    next_update_at: datetime | None = None
+    components_healthy: bool = False
+    functions_validated: bool = False
+    change_validated: bool = False
+
+
+@router.get("/monitoring/incidents/{incident_id}/workflow")
+def incident_workflow_get(incident_id: str, request: Request, actor: Annotated[Principal, Depends(current_principal)]) -> dict:
+    require_permission(actor, "view_evidence")
+    report = latest_monitoring(request.app.state.settings.evidence_dir)
+    if not any(i["id"] == incident_id for i in report["incidents"]):
+        raise HTTPException(404, "Incident not found")
+    from app.services.incident_workflow import read_workflow
+    return read_workflow(request.app.state.settings, incident_id)
+
+
+@router.put("/monitoring/incidents/{incident_id}/workflow")
+def incident_workflow_put(incident_id: str, body: IncidentWorkflowRequest, request: Request, actor: Annotated[Principal, Depends(current_principal)]) -> dict:
+    require_permission(actor, "run_read_only_inventory")
+    report = latest_monitoring(request.app.state.settings.evidence_dir)
+    incident = next((i for i in report["incidents"] if i["id"] == incident_id), None)
+    if incident is None:
+        raise HTTPException(404, "Incident not found")
+    if body.next_update_at and body.next_update_at.tzinfo is None:
+        raise HTTPException(422, "Next update time must include a timezone")
+    if body.status == "RECOVERY_VERIFIED":
+        from app.services.incident_workflow import recovery_can_be_verified
+        if not (body.components_healthy and body.functions_validated and body.change_validated
+                and recovery_can_be_verified(report, incident)):
+            raise HTTPException(409, "Recovery cannot be verified: fresh complete source evidence, explicit source resolution, passing deployment checks where applicable, and all operator validation checks are required")
+    from app.services.incident_workflow import save_workflow
+    payload = body.model_dump(mode="json", exclude={"revision"})
+    try:
+        return save_workflow(request.app.state.settings, incident_id, body.revision, payload, actor.username)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error

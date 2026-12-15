@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = readFileSync(new URL("../src/operational.ts", import.meta.url), "utf8");
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { collectionEvidenceConfidence, connectionTestPosture, sourceTrafficLight, operatorQueue, formatEvidenceAge, incompleteRecoveries, monitoringPosture, hasCollectionPermission, ageSeconds, groupAuthenticationFailures, groupedFindingObservations, collectionStatus, inventoryHealthStatus } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+const { actionTotals, monitoringGaps, collectionOutcome, connectionEvidence, collectionEvidenceConfidence, connectionTestPosture, sourceTrafficLight, operatorQueue, formatEvidenceAge, incompleteRecoveries, monitoringPosture, hasCollectionPermission, ageSeconds, groupAuthenticationFailures, groupedFindingObservations, collectionStatus, inventoryHealthStatus } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 const collector = (domain, code = 401, alias = "pc") => ({ source: "prism_central", endpoint_alias: alias, domain, status_code: code, status: code === 200 ? "HEALTHY" : "UNKNOWN" });
 
 test("authentication failures group by endpoint and code; raw results stay intact", () => {
@@ -113,7 +113,8 @@ test("recovery actions select latest observation without changing resolved alert
   data.incidents = [recovery]; data.collectors[0].complete = false;
   assert.equal(incompleteRecoveries(data, now)[0].confirmed, false);
   data.incidents = [recovery, { ...recovery, last_occurrence_at: "2026-10-18T09:30:00Z", deployment_diagnostics: { status: "NO_CONFIRMED_BLOCKER" } }];
-  assert.equal(incompleteRecoveries(data, now).length, 0);
+  assert.equal(incompleteRecoveries(data, now).length, 1);
+  assert.equal(incompleteRecoveries(data, now)[0].confirmed, false);
 });
 
 
@@ -145,7 +146,7 @@ test("missing microservices diagnostics remain a recovery follow-up, never a con
   assert.equal(row.recovery, true);
   assert.equal(row.confirmed, false);
   data.incidents[0].resolved = true;
-  assert.equal(operatorQueue(data, now).length, 0);
+  assert.equal(operatorQueue(data, now).length, 1);
 });
 
 
@@ -180,4 +181,27 @@ test("one passed connection test cannot make a partial connection set pass", () 
   assert.equal(connectionTestPosture(["READY", "READY"]), "HEALTHY");
   assert.equal(connectionTestPosture(["READY", "UNREACHABLE"]), "WARNING");
   assert.equal(connectionTestPosture(["READY", "AUTH_FAILED"]), "WARNING");
+});
+
+
+test("known authentication failure stays actionable while infrastructure health remains unknown", () => {
+  const data = report();
+  data.collectors[0].complete = false;
+  data.collectors[0].pages = [{http_status:401}];
+  data.collectors[0].error = "HTTP 401";
+  data.incidents = [incident("prism-central", "CRITICAL", {id:"saved", availability:"UNAVAILABLE"})];
+  assert.equal(actionTotals(data, now).critical, 1);
+  assert.equal(actionTotals(data, now).lastKnown, 1);
+  assert.equal(operatorQueue(data, now)[0].incident.id, "saved");
+  assert.equal(monitoringGaps(data).find(g=>g.source==="prism-central").label, "Authentication failed");
+  assert.equal(connectionEvidence({type:"Prism Central",status:"READY",lastCheckedAt:data.generated_at},data,now).label,"Collection failed");
+});
+
+test("a fresh failed attempt never produces successful collection freshness", () => {
+  const raw=[collector("inventory",200),collector("storage",401)];
+  assert.deepEqual(collectionOutcome(raw),{succeeded:1,failed:1,total:2,label:"Partial — probes failed",fresh:false});
+  assert.equal(collectionOutcome([]).fresh,false);
+  const data=report();data.collectors[0].complete=false;
+  assert.equal(monitoringPosture(data,undefined,now).verified,false);
+  assert.equal(connectionEvidence({type:"Prism Central",status:"READY",lastCheckedAt:"2020-01-01"},null,now).label,"Test stale / unverified");
 });

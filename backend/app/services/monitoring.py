@@ -108,6 +108,14 @@ def collect_monitoring(settings: Settings) -> dict:
             "unavailable": sum(item["availability"] != "CURRENT" for item in incidents),
         }
         result = {
+            "last_success_by_source": {
+                source: now if all(any(c["source"] == source and c["kind"] == kind and c["complete"] for c in collectors) for kind in ("alerts", "events"))
+                else previous.get("last_success_by_source", {}).get(source) if
+                {c["source_key"] for c in collectors if c["source"] == source} ==
+                {c["source_key"] for c in previous.get("collectors", []) if c["source"] == source}
+                else None
+                for source in ("prism-element", "prism-central")
+            },
             "available": True, "build": build_identity(), "run_id": run_id, "generated_at": now,
             "completed_at": datetime.now(UTC).isoformat(), "read_only": True,
             "tls_mode": settings.tls_mode, "ncc_enabled": False, "ssh_enabled": False,

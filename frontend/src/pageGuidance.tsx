@@ -16,9 +16,9 @@ export function PageGuidance({ page, inventoryAt, monitoringAt }: { page: string
   const item = guidance[page];
   if (!item) return null;
   const timestamp = item.basis === "monitoring" ? monitoringAt : inventoryAt;
-  return <section className="page-guidance" aria-label="Operator interpretation guide">
+  return <details className="page-guidance" aria-label="Page purpose and interpretation"><summary>About this page — scope, evidence and next step</summary><div className="page-guidance-content">
     <div><strong>What this page tells you</strong><p>{item.scope}</p><small>{item.basis === "configuration" ? "Configuration and saved results; not continuous validation." : `${item.basis === "inventory" ? "Inventory" : "Monitoring"} evidence: ${formatEvidenceAge(ageSeconds(timestamp))}${timestamp ? ` · ${new Date(timestamp).toLocaleString()}` : " · no collection timestamp"}`}</small></div>
     <div><strong>What it does not prove</strong><p>{item.limit}</p></div>
     <div><strong>Operator next step</strong><p>{item.next}</p></div>
-  </section>;
+  </div></details>;
 }

@@ -18,10 +18,10 @@ export function connectionTestPosture(statuses: string[]): HealthStatus {
 
 export function sourceTrafficLight(report: MonitoringReport | null, now = Date.now()) {
   const segments = [
-    { key: "critical", label: "Critical alerts", count: 0 },
-    { key: "warning", label: "Warning alerts", count: 0 },
-    { key: "clear", label: "No critical / warning alerts", count: 0 },
-    { key: "unknown", label: "Unknown / stale", count: 0 }
+    { key: "critical", label: "Sources with critical alerts", count: 0 },
+    { key: "warning", label: "Sources with warnings", count: 0 },
+    { key: "clear", label: "Sources without critical / warning alerts", count: 0 },
+    { key: "unknown", label: "Sources unknown / unmonitored", count: 0 }
   ];
   for (const source of ["prism-element", "prism-central"]) {
     const state = monitoringPosture(report, source, now);
@@ -41,6 +41,47 @@ export function operatorQueue(report: MonitoringReport | null, now = Date.now())
   return rows.sort((a, b) => rank(a) - rank(b) || Number(b.recovery) - Number(a.recovery));
 }
 
+/** Shared across Dashboard, Action queue and Incidents. Source alerts and monitoring gaps are distinct. */
+export function actionTotals(report: MonitoringReport | null, now = Date.now()) {
+  const rows = operatorQueue(report, now);
+  const unresolved = (report?.incidents ?? []).filter(i => !i.resolved);
+  return { critical: unresolved.filter(i => i.severity === "CRITICAL").length,
+    warning: unresolved.filter(i => i.severity === "WARNING").length, open: unresolved.length,
+    recovery: rows.filter(r => r.recovery).length,
+    current: unresolved.filter(i => i.availability === "CURRENT" && monitoringPosture(report, i.source, now).verified).length,
+    lastKnown: unresolved.filter(i => i.availability !== "CURRENT" || !monitoringPosture(report, i.source, now).verified).length };
+}
+
+export function monitoringGaps(report: MonitoringReport | null) {
+  return ["prism-element", "prism-central"].flatMap(source => {
+    const state = monitoringPosture(report, source);
+    if (state.verified) return [];
+    const failures = state.feeds.filter(f => !f.complete || f.status !== "COLLECTED");
+    const codes = failures.flatMap(f => f.pages?.map(p => p.http_status) ?? []);
+    const auth = codes.includes(401), forbidden = codes.includes(403);
+    return [{source, label: auth ? "Authentication failed" : forbidden ? "Access forbidden" : failures.length ? "Collection failed" : state.fresh ? "Coverage incomplete" : "Evidence stale / unavailable",
+      failed: failures.length, action: auth || forbidden ? "Review connections" : "Review failed checks", connection: auth || forbidden,
+      detail: failures.map(f => `${f.kind}: ${f.error || f.status}`).join(" · ") || "No complete current alert/event evidence.",
+      lastSuccess: report?.last_success_by_source?.[source] ?? null}];
+  });
+}
+
+export function collectionOutcome(collectors: Collector[]) {
+  const succeeded = collectors.filter(c => c.status === "HEALTHY").length;
+  const failed = collectors.length - succeeded;
+  return {succeeded, failed, total: collectors.length, label: !collectors.length ? "Not collected" : !failed ? "Collected" : succeeded ? "Partial — probes failed" : "Failed", fresh: !!collectors.length && !failed};
+}
+
+export function connectionEvidence(connection: { type: string; status: string; lastCheckedAt?: string | null }, report: MonitoringReport | null, now = Date.now()) {
+  const source = connection.type === "Prism Central" ? "prism-central" : "prism-element";
+  const state = monitoringPosture(report, source, now);
+  const failure = state.feeds.some(f => !f.complete);
+  if (state.age != null && state.age <= 120 && failure) return {label: "Collection failed", tone: "warning", detail: "Latest collection rejected or incomplete; an older test does not override this."};
+  if (state.verified) return {label: "Collecting", tone: "healthy", detail: "Fresh complete alert/event collection."};
+  const testAge = ageSeconds(connection.lastCheckedAt, now);
+  return {label: testAge == null || testAge >= 86400 ? "Test stale / unverified" : "Test only", tone: "unknown", detail: `Last manual test: ${connection.status}. Current collection is unconfirmed.`};
+}
+
 export function formatEvidenceAge(seconds: number | null) {
   return seconds == null ? "Time unknown" : seconds < 60 ? `${seconds}s ago` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ago` : seconds < 86400 ? `${Math.floor(seconds / 3600)}h ago` : `${Math.floor(seconds / 86400)}d ago`;
 }
@@ -53,9 +94,17 @@ export function incompleteRecoveries(report: MonitoringReport | null, now = Date
     const previous = latest.get(key);
     if (!previous || (Date.parse(item.last_occurrence_at ?? item.occurred_at ?? "") || 0) > (Date.parse(previous.last_occurrence_at ?? previous.occurred_at ?? "") || 0)) latest.set(key, item);
   }
-  return [...latest.values()].filter(item => item.deployment_diagnostics?.status === "BLOCKED").map(item => {
+  return [...latest.values()].filter(item => {
+    const diagnostic = item.deployment_diagnostics;
+    const signedOff = item.local_workflow?.status === "RECOVERY_VERIFIED";
+    const diagnosticAge = ageSeconds(diagnostic?.observed_at, now);
+    const recovered = signedOff && item.resolved && item.availability === "CURRENT" && monitoringPosture(report, item.source, now).verified
+      && diagnostic?.status === "NO_CONFIRMED_BLOCKER" && diagnosticAge != null && diagnosticAge <= 120
+      && diagnostic.tasks.length > 0 && diagnostic.tasks.every(task => task.status === "SUCCEEDED");
+    return !recovered;
+  }).map(item => {
     const age = ageSeconds(item.deployment_diagnostics?.observed_at, now);
-    return { incident: item, confirmed: item.availability === "CURRENT" && monitoringPosture(report, "prism-central", now).verified && age != null && age <= 120 };
+    return { incident: item, confirmed: item.deployment_diagnostics?.status === "BLOCKED" && item.availability === "CURRENT" && monitoringPosture(report, "prism-central", now).verified && age != null && age <= 120 };
   });
 }
 

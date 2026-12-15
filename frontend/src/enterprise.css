@@ -325,12 +325,41 @@
 .content .diagnostics-table td { vertical-align:top; }
 .content .diagnostics-table .status { display:inline-flex; white-space:nowrap; }
 .content .diagnostics-table code { overflow-wrap:anywhere; }
-/* Navigation keeps the same Windows charcoal palette in both themes. */
-:root { --ops-nav:#202020; }
-.sidebar :is(.brand span,.sidebar-footer,.nav-group-label) { color:#bdbdbd; }
-.sidebar nav button { color:#e1e1e1; }
-.sidebar nav button:hover,.sidebar .brand:hover { background:#2d2d2d; border-color:#555555; }
-.sidebar nav button.active { background:#343434; border-color:#555555; box-shadow:inset 3px 0 #60cdff; color:#ffffff; }
-.sidebar-header,.sidebar-footer { border-color:#454545; }
-.sidebar :is(button,a):focus-visible { outline-color:#60cdff; }
-.mobile-nav-toggle { background:#2d2d2d; border-color:#666666; color:#ffffff; }
+/* Light is the default; charcoal navigation is limited to explicit dark mode. */
+:root:not([data-theme="dark"]) { --ops-nav:#ffffff; }
+:root:not([data-theme="dark"]) .app-shell .sidebar { color:var(--text); border-right:1px solid var(--border); }
+:root:not([data-theme="dark"]) .sidebar .brand,:root:not([data-theme="dark"]) .sidebar .brand strong { color:var(--text); }
+:root:not([data-theme="dark"]) .sidebar :is(.brand span,.sidebar-footer,.nav-group-label) { color:var(--muted-strong); }
+:root:not([data-theme="dark"]) .sidebar nav button { color:var(--text); }
+:root:not([data-theme="dark"]) .sidebar nav button:hover,:root:not([data-theme="dark"]) .sidebar .brand:hover { background:#edf3fa; border-color:#c3d1e2; }
+:root:not([data-theme="dark"]) .sidebar nav button.active { background:#e5effc; border-color:#b4ccef; box-shadow:inset 3px 0 #0078d4; color:#123e70; }
+:root:not([data-theme="dark"]) .sidebar-header,:root:not([data-theme="dark"]) .sidebar-footer { border-color:var(--border); }
+:root:not([data-theme="dark"]) .mobile-nav-toggle { background:#fff; border-color:var(--border-strong); color:var(--text); }
+
+/* Operational content: decisions first, supporting detail on demand. */
+.content { --muted-strong:#42536a; }
+:root[data-theme="dark"] .content { --muted-strong:#d1d1d1; }
+.content :is(p,td,label,input,select,textarea) { font-size:14px; line-height:1.55; }
+.content :is(th,small) { font-size:12px; }
+.content :is(button,input,select,textarea,summary):focus-visible { outline:3px solid #0078d4; outline-offset:3px; }
+.content :is(button,summary) { min-height:36px; }
+.monitoring-strip { display:flex; flex-wrap:wrap; align-items:center; gap:10px 24px; padding:12px 16px; margin-bottom:16px; border:1px solid var(--border); border-radius:6px; background:var(--surface); font-size:13px; }
+.monitoring-strip strong { margin-right:5px; }
+.delivery-off { color:var(--warning); font-weight:600; }
+.monitoring-state-grid { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
+.page-guidance { display:block; padding:8px 14px; }
+.page-guidance-content { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; padding:12px 0; }
+.page-guidance-content>div+div { border-left:1px solid var(--border); padding-left:16px; }
+.visibility-actions { padding:0 0 16px; }
+.ops-last-success { font-size:12px; color:var(--muted-strong); }
+.posture-bar { display:flex; height:32px; border-radius:5px; overflow:hidden; margin:16px 0 8px; }
+.posture-bar span { display:grid; place-items:center; font-weight:700; color:#fff; min-width:28px; }
+.posture-bar .posture-critical { background:#b42336; }.posture-bar .posture-warning { background:#916600; }.posture-bar .posture-clear { background:#276846; }.posture-bar .posture-unknown { background:#626d7d; }
+.incident-decision { border-left:4px solid var(--primary); background:var(--surface-soft); padding:16px; margin:16px 0; }
+.incident-sections { display:flex; flex-wrap:wrap; gap:8px; padding:12px 0; border-bottom:1px solid var(--border); margin-bottom:20px; }
+.incident-detail [hidden] { display:none !important; }
+.incident-detail textarea { width:100%; box-sizing:border-box; }
+.handoff-check { display:flex; align-items:center; gap:10px; padding:8px 0; }
+.handoff-check input { width:20px; height:20px; }
+.monitoring-table thead th,.ops-priority-table thead th { position:sticky; top:0; z-index:1; background:var(--table-header,var(--surface-soft)); }
+@media (max-width:900px) { .page-guidance-content,.monitoring-state-grid { grid-template-columns:1fr; }.page-guidance-content>div+div { border-left:0; padding-left:0; }.monitoring-strip { gap:8px 16px; } }
